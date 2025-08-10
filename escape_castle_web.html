@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>الهروب من القلعة السوداء — لعبة</title>
+<style>
+  :root{font-family: "Segoe UI", Roboto, "Noto Naskh Arabic", Tahoma, sans-serif}
+  body{margin:0;padding:0;background:#0f1720;color:#eef2ff;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .card{width:96%;max-width:780px;padding:18px;border-radius:12px;background:linear-gradient(180deg, rgba(2,6,23,0.9), rgba(6,10,30,0.95));box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+  h1{margin:0 0 8px 0;font-size:20px;text-align:center}
+  #output{min-height:160px;padding:12px;border-radius:8px;background:rgba(255,255,255,0.02);line-height:1.8}
+  .choices{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  button.choice{background:transparent;border:1px solid rgba(255,255,255,0.08);padding:10px;border-radius:8px;color:inherit;font-size:16px;text-align:right;cursor:pointer}
+  button.choice:hover{transform:translateY(-2px)}
+  .bar{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px}
+  .small{font-size:13px;opacity:0.8}
+  .links{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.08);padding:6px 10px;border-radius:8px;color:inherit;font-size:13px;cursor:pointer}
+  footer{margin-top:12px;text-align:center;font-size:12px;color:rgba(255,255,255,0.6)}
+  @media(min-width:640px){h1{font-size:22px}}
+</style>
+</head>
+<body>
+  <div class="card" role="main" aria-live="polite">
+    <h1>الهروب من القلعة السوداء</h1>
+    <div id="output"></div>
+    <div class="choices" id="choices"></div>
+    <div class="bar">
+      <div class="small" id="status">الصحة: —  |  المخزن: —</div>
+      <div class="links">
+        <button class="btn" id="saveBtn">حفظ</button>
+        <button class="btn" id="loadBtn">تحميل</button>
+        <button class="btn" id="restartBtn">إعادة اللعبة</button>
+      </div>
+    </div>
+    <footer>يمكنك اللعب بدون اتصال. التقدّم يُحفظ محليًا على جهازك.</footer>
+  </div>
+
+<script>
+/*
+لعبة نصية بالعربية — تعمل في المتصفح (تعمل على الجوال)
+يحفظ التقدّم في localStorage، ويفتح "حدث يومي" بسيط إذا لعبت في يوم آخر.
+*/
+const scenes = {};
+let state = {
+  inventory: [],
+  clues: [],
+  health: 2,
+  found_secret: false,
+  end: null,
+  current: 'intro',
+  lastPlayedDate: null
+};
+
+function todayKey(){ 
+  const d = new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
+}
+
+function saveGame(){
+  state.lastPlayedDate = todayKey();
+  localStorage.setItem('escape_state_v1', JSON.stringify(state));
+  toast('تم الحفظ محليًا');
+}
+function loadGame(){
+  const raw = localStorage.getItem('escape_state_v1');
+  if(!raw){ toast('لا يوجد حفظ سابق'); return false;}
+  try{
+    const s = JSON.parse(raw);
+    state = Object.assign(state, s);
+    toast('تم تحميل الحفظ');
+    render();
+    return true;
+  }catch(e){ toast('خطأ في التحميل'); return false;}
+}
+function clearSave(){
+  localStorage.removeItem('escape_state_v1');
+  toast('تم حذف الحفظ');
+}
+
+function toast(msg){
+  const el = document.createElement('div');
+  el.textContent = msg;
+  el.style.position='fixed'; el.style.bottom='18px'; el.style.left='50%'; el.style.transform='translateX(-50%)';
+  el.style.background='rgba(255,255,255,0.06)'; el.style.padding='8px 12px'; el.style.borderRadius='8px';
+  document.body.appendChild(el);
+  setTimeout(()=>el.remove(),1400);
+}
+
+function updateStatus(){
+  const st = document.getElementById('status');
+  st.textContent = `الصحة: ${state.health}  |  المخزن: ${state.inventory.length? state.inventory.join(', '): 'فارغ'}`;
+}
+
+function setScene(name){
+  state.current = name;
+  // يومي: إذا دخلت في يوم مختلف، افتح حدث خاص (مثلاً فاكهة تتجدد)
+  const last = state.lastPlayedDate;
+  const today = todayKey();
+  if(last && last !== today){
+    // حدث يومي بسيط: تجد "فاكهة" في المخزن إذا ليس موجودة
+    if(!state.inventory.includes('فاكهة_يومية')){
+      state.inventory.push('فاكهة_يومية');
+      toast('حدث يومي: وجدت فاكهة جديدة في مخزنك');
+    }
+  }
+  render();
+}
+
+function render(){
+  updateStatus();
+  const out = document.getElementById('output');
+  const ch = document.getElementById('choices');
+  out.innerHTML=''; ch.innerHTML='';
+  const fn = scenes[state.current];
+  if(!fn){ out.textContent='مشهد غير موجود.'; return; }
+  fn(out, ch);
+}
+
+function choiceButton(text, onClick){
+  const b = document.createElement('button');
+  b.className='choice';
+  b.textContent = text;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+/* ----- مشاهد اللعبة ----- */
+
+scenes.intro = function(out, ch){
+  out.innerHTML = '<strong>تستيقظ في غرفة حجرية مظلمة. النافذة صغيرة ويخترقها ضوء القمر.</strong><br>على الأرض ترى ثلاث أشياء: مفتاح صدئ - ورقة رموز - عصا خشبية.';
+  ch.appendChild(choiceButton('أخذ المفتاح الصدئ', ()=>{
+    if(!state.inventory.includes('مفتاح')) state.inventory.push('مفتاح');
+    setScene('corridor');
+  }));
+  ch.appendChild(choiceButton('أخذ الورقة الرموز', ()=>{
+    if(!state.inventory.includes('ورقة')) state.inventory.push('ورقة');
+    setScene('corridor');
+  }));
+  ch.appendChild(choiceButton('أخذ العصا الخشبية', ()=>{
+    if(!state.inventory.includes('عصا')) state.inventory.push('عصا');
+    setScene('corridor');
+  }));
+};
+
+scenes.corridor = function(out, ch){
+  out.innerHTML = 'تفتح باب صغير يقود إلى ممر مظلم. ماذا تفعل؟';
+  ch.appendChild(choiceButton('تمشي بحذر عبر الممر', ()=> setScene('fork')));
+  ch.appendChild(choiceButton('تفحص الورقة إن كانت معك', ()=>{
+    if(state.inventory.includes('ورقة')){
+      if(!state.clues.includes('لوحة_غرفة_سرية')){
+        state.clues.push('لوحة_غرفة_سرية');
+        toast('فككت الرموز: تقود إلى غرفة خلف لوحة القاعة الكبرى');
+      } else toast('لقد فككتها سابقًا');
+    } else {
+      toast('ليس معك ورقة لتفحصها');
+    }
+    render();
+  }));
+  ch.appendChild(choiceButton('تحاول الخروج من النافذة', ()=>{
+    if(state.inventory.includes('مفتاح')){
+      toast('المفتاح لا يناسب النافذة، لكنك تجد فتحة صغيرة تؤدي للخارج');
+      setScene('outside');
+    } else {
+      toast('النوافذ مغلقة بقوة، تحتاج مفتاحًا أو قوة');
+    }
+  }));
+};
+
+scenes.fork = function(out, ch){
+  out.innerHTML = 'الممر يتفرع إلى ثلاثة أبواب: باب بنقش نجمة - باب خشبي مهشم - درج إلى الأسفل.';
+  ch.appendChild(choiceButton('باب بنقش نجمة (المكتبة)', ()=> setScene('library')));
+  ch.appendChild(choiceButton('الباب الخشبي (القاعة الكبرى)', ()=> setScene('great_hall')));
+  ch.appendChild(choiceButton('الدرج إلى الأسفل (القبو)', ()=> setScene('dungeon')));
+};
+
+scenes.library = function(out, ch){
+  out.innerHTML = 'مكتبة قديمة. الرفوف مليئة بالكتب.';
+  if(state.inventory.includes('ورقة') && state.clues.includes('لوحة_غرفة_سرية')){
+    if(!state.inventory.includes('خريطة')){
+      state.inventory.push('خريطة');
+      out.innerHTML += '<br>وجدت كتابًا يتطابق مع الورقة: هناك مدخل سري خلف لوحة القاعة.';
+      toast('حصلت على خريطة!');
+    } else out.innerHTML += '<br>لا شيء جديد هنا.';
+  } else {
+    out.innerHTML += '<br>لا تجد ما يفيدك الآن.';
+  }
+  ch.appendChild(choiceButton('العودة', ()=> setScene('fork')));
+};
+
+scenes.great_hall = function(out, ch){
+  out.innerHTML = 'القاعة الكبرى هادئة، وعلى الحائط لوحة كبيرة.';
+  if(state.inventory.includes('خريطة') || state.clues.includes('لوحة_غرفة_سرية')){
+    state.found_secret = true;
+    out.innerHTML += '<br>فحصت اللوحة ووجدت مدخلاً سريًا!';
+    ch.appendChild(choiceButton('ادخل إلى الرواق السري', ()=> setScene('secret_corridor')));
+  } else {
+    out.innerHTML += '<br>فجأة تسمع صوت حارس يقترب!';
+    if(state.inventory.includes('عصا')){
+      out.innerHTML += '<br>اختبأت بالعصا ومر الحارس دون أن يراك.';
+      ch.appendChild(choiceButton('العودة للممر', ()=> setScene('fork')));
+    } else {
+      out.innerHTML += '<br>الحارس يراك ويقبض عليك.';
+      state.end = 'captured';
+      ch.appendChild(choiceButton('النهاية - إعادة اللعبة', ()=> restart()));
+    }
+  }
+};
+
+scenes.dungeon = function(out, ch){
+  out.innerHTML = 'القبو مظلم ومليء بالرطوبة.';
+  if(state.inventory.includes('مفتاح')){
+    if(!state.inventory.includes('خريطة')){
+      state.inventory.push('خريطة');
+      out.innerHTML += '<br>المفتاح فتح صندوقًا يحتوي على خريطة صغيرة تُظهر مخرجًا سريًا.';
+      toast('حصلت على خريطة من القبو');
+    } else out.innerHTML += '<br>لا شيء جديد هنا.';
+    ch.appendChild(choiceButton('العودة', ()=> setScene('fork')));
+  } else {
+    out.innerHTML += '<br>تعثر في فخ. فقدت نقطة صحة.';
+    state.health -= 1;
+    if(state.health <= 0){
+      state.end='died';
+      ch.appendChild(choiceButton('النهاية - إعادة اللعبة', ()=> restart()));
+    } else {
+      ch.appendChild(choiceButton('العودة متعبًا', ()=> setScene('fork')));
+    }
+  }
+};
+
+scenes.secret_corridor = function(out, ch){
+  out.innerHTML = 'الرواق الخفي يقود إلى سلم على السطح.';
+  ch.appendChild(choiceButton('تتسلق نحو السطح محاولة الهروب', ()=>{
+    if(state.inventory.includes('خريطة')){
+      state.end='escaped';
+      renderEnd();
+    } else {
+      state.end='failed_escape';
+      renderEnd();
+    }
+  }));
+  ch.appendChild(choiceButton('تعود للبحث داخل القلعة', ()=> setScene('fork')));
+};
+
+scenes.outside = function(out, ch){
+  out.innerHTML = 'تخرج إلى الخارج في منتصف الليل. الأفق هادئ.';
+  ch.appendChild(choiceButton('تمشي حتى تصل لقرية وتطلب المساعدة', ()=>{
+    state.end='rescued';
+    renderEnd();
+  }));
+  ch.appendChild(choiceButton('تعود للقلعة لالتقاط أشياء مهمة', ()=> setScene('fork')));
+};
+
+function renderEnd(){
+  const out = document.getElementById('output');
+  const ch = document.getElementById('choices');
+  out.innerHTML = '<strong>----- النتيجة -----</strong><br>';
+  if(state.end==='escaped') out.innerHTML += 'هربت من القلعة بنجاح! مبروك!';
+  else if(state.end==='rescued') out.innerHTML += 'وصلت إلى الأمان وتم إنقاذك!';
+  else if(state.end==='captured') out.innerHTML += 'تم القبض عليك. حاول مرة أخرى.';
+  else if(state.end==='died') out.innerHTML += 'فارقت الحياة أثناء المحاولة.';
+  else if(state.end==='failed_escape') out.innerHTML += 'حاولت الهروب لكنك لم تنجح.';
+  else out.innerHTML += 'انتهت اللعبة.';
+  out.innerHTML += '<br><br><strong>مخزونك:</strong> ' + (state.inventory.length? state.inventory.join(', '): 'لا شيء');
+  ch.innerHTML='';
+  ch.appendChild(choiceButton('إعادة اللعبة', ()=> restart()));
+  ch.appendChild(choiceButton('حفظ وعودة للصفحة الرئيسية', ()=> { saveGame(); toast('يمكنك إغلاق المتصفح والعودة لاحقًا'); }));
+}
+
+function restart(){
+  state = { inventory: [], clues: [], health: 2, found_secret:false, end:null, current:'intro', lastPlayedDate: todayKey() };
+  saveGame();
+  render();
+}
+
+/* UI buttons */
+document.getElementById('saveBtn').addEventListener('click', saveGame);
+document.getElementById('loadBtn').addEventListener('click', ()=>{
+  if(!loadGame()) {
+    // no save: start new but save initial
+    saveGame();
+  }
+});
+document.getElementById('restartBtn').addEventListener('click', ()=>{
+  if(confirm('هل تود إعادة اللعبة ومسح الحفظ الحالي؟')){ clearSave(); restart(); }
+});
+
+/* عند التحميل: حاول تحميل الحفظ، وإلا ابدأ جديد */
+window.addEventListener('load', ()=>{
+  const loaded = loadGame();
+  if(!loaded){
+    state.lastPlayedDate = todayKey();
+    saveGame();
+  }
+  render();
+});
+</script>
+</body>
+</html>
